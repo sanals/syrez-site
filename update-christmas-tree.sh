@@ -10,4 +10,8 @@ cp "$SRC/index.html" "$SRC/guide.js" "$SRC/kit3mf.js" "$SRC/style.css" "$DST/"
 cp "$SRC/vendor/three.module.min.js" "$SRC/vendor/OrbitControls.js" "$SRC/vendor/LICENSE-three.txt" "$DST/vendor/"
 for g in $GUIDES; do mkdir -p "$DST/models/$g"; cp "$SRC/models/$g/guide.json" "$SRC/models/$g/guide.bin" "$DST/models/$g/"; done
 printf '[{"id": "tree-36cm", "title": "Snowy pine Christmas tree, 36 cm"}]\n' > "$DST/models/index.json"
+# Google Analytics: the tag in ga-tag.html goes in after <meta charset> of every page here (the source page has none).
+for p in "$(dirname "$0")/index.html" "$DST/index.html"; do
+  grep -q googletagmanager "$p" || sed -i '/<meta charset="utf-8">/r '"$(dirname "$0")/ga-tag.html" "$p"
+done
 echo "copied: $(ls "$DST" | tr '\n' ' ')"

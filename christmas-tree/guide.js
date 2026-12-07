@@ -5,6 +5,11 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 import { readKit, KitError } from "./kit3mf.js";
 
+// Visit counting: a no-op unless the hosting copy loads Google Analytics (syrez-site's update script adds the tag;
+// this repo's page never does). Never breaks the page; never sends a file name or anything a visitor typed.
+function track(name, params) { try { if (typeof window.gtag === "function") window.gtag("event", name, params || {}); } catch (e) { /* ignore */ } }
+let finished = null;  // the guide whose last build step was already counted
+
 const $ = (id) => document.getElementById(id);
 const LIT = new THREE.Color("#f08a24"), PALE = new THREE.Color("#f3bd84"), PAPER = new THREE.Color("#ebe7df");
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -183,10 +188,12 @@ async function open(file) {
   try {
     const model = await readKit(await file.arrayBuffer(), file.name);
     show(model);
+    track("kit_file_open", { result: "ok", pieces: model.pieces.length, plates: model.plates.length });
     $("load-note").textContent = `Showing your file ${file.name}. It stayed on this device: nothing was uploaded.`;
   } catch (e) {
     console.error(e);
     say("");
+    track("kit_file_open", { result: e instanceof KitError ? e.message : "unreadable" });
     $("load-note").textContent = e instanceof KitError ? WHY[e.message] : "This file could not be read. " + WHY.notzip;
   }
 }
@@ -270,7 +277,7 @@ function rows() {
 }
 
 function wire() {
-  for (const b of $("tabs").children) b.addEventListener("click", () => tab(b.dataset.tab));
+  for (const b of $("tabs").children) b.addEventListener("click", () => { tab(b.dataset.tab); track("select_content", { content_type: "tab", content_id: b.dataset.tab }); });
   $("step").addEventListener("input", () => { state.step = +$("step").value; paint(); stepWord(); });
   $("back").addEventListener("click", () => step(-1));
   $("next").addEventListener("click", () => step(1));
@@ -323,6 +330,10 @@ function step(by) {
 
 function stepWord() {
   const n = state.guide ? state.guide.pieces.length : 1;
+  if (state.tab === "build" && state.step === n && state.guide && finished !== state.guide) {
+    finished = state.guide;
+    track("build_complete", { pieces: n });
+  }
   $("step-word").textContent = state.step === n ? "That is the last piece." : "One piece a step, from the stand up. The new piece is the orange one.";
   $("back").disabled = state.step === 1;
   $("next").disabled = state.step === n;
