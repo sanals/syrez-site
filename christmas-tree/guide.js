@@ -241,17 +241,19 @@ function paint() {
   draw();
 }
 
-function card(k) {
-  const g = state.guide, box = $("card");
+function card(k) { fill($("card"), k, state.focus); }
+
+function fill(box, k, focus) {
+  const g = state.guide;
   box.replaceChildren();
   box.classList.toggle("on", k >= 0);
   if (k < 0) {
-    if (state.focus && state.focus.plate) {
-      const p = g.plates[state.focus.plate - 1];
-      box.append(el("h2", null, `Plate ${state.focus.plate} of ${g.plates.length}`), el("p", "where", p.name),
+    if (focus && focus.plate) {
+      const p = g.plates[focus.plate - 1];
+      box.append(el("h2", null, `Plate ${focus.plate} of ${g.plates.length}`), el("p", "where", p.name),
         el("p", null, `${pieces(p.pieces)}, printed in ${p.colours.join(" and ")}. They are the lit ones.`));
-    } else if (state.focus) {
-      const s = g.shapes[state.focus.shape];
+    } else if (focus) {
+      const s = g.shapes[focus.shape];
       box.append(el("h2", null, cap(s.name)), el("p", "where", where(s)), el("p", null, `The model takes ${s.count}. They are the lit ones.`));
     } else box.append(el("h2", null, "Point at a piece"), el("p", null, "Its name and the plate it prints on show here. Or pick a plate below to see where its pieces go."));
     return;
@@ -260,6 +262,37 @@ function card(k) {
   if (state.tab === "build") box.append(el("p", null, `Step ${k + 1} of ${g.pieces.length}`));
   box.append(el("h2", null, cap(s.name)), el("p", "where", `Plate ${row[1]} of ${g.plates.length}: ${g.plates[row[1] - 1].name}`),
     el("p", null, `Prints ${s.tall} mm tall, ${s.across} mm across. ` + (s.count > 1 ? `The model takes ${s.count} of these${s.plates.length > 1 ? ` (${where(s).toLowerCase()})` : ""}; they are alike, any one fits here.` : "The only one.")));
+}
+
+// The card and the step's words change length from piece to piece. Each keeps the height of its longest text in
+// this tab at this width, so the slider and the buttons under them never move (owner 2026-12-07: they jumped
+// as the slider moved). Every text the box can show is laid out once in a hidden copy and the tallest kept.
+function steady() {
+  const g = state.guide;
+  if (!g) return;
+  const n = g.pieces.length, fills = [], at = (k, f) => (box) => fill(box, k, f);
+  if (state.tab !== "build") {
+    fills.push(at(-1, null));
+    g.plates.forEach((_, i) => fills.push(at(-1, { plate: i + 1 })));
+    g.shapes.forEach((s, i) => { if (s.count) fills.push(at(-1, { shape: i })); });
+  }
+  for (let k = 0; k < n; k++) fills.push(at(k, null));
+  reserve($("card"), fills);
+  reserve($("step-word"), [STEP_WORD, LAST_WORD].map((t) => (box) => { box.textContent = t; }));
+}
+
+function reserve(box, fills) {
+  box.style.minHeight = "";
+  const w = box.getBoundingClientRect().width;
+  if (!w) return;                       // hidden (another tab): measured when its tab opens
+  const probe = box.cloneNode(false);
+  probe.removeAttribute("aria-live");
+  Object.assign(probe.style, { position: "absolute", visibility: "hidden", left: "0", top: "0", width: `${w}px` });
+  box.after(probe);
+  let tall = 0;
+  for (const f of fills) { f(probe); tall = Math.max(tall, probe.getBoundingClientRect().height); }
+  probe.remove();
+  box.style.minHeight = `${Math.ceil(tall)}px`;
 }
 
 function where(s) {
@@ -282,6 +315,8 @@ function wire() {
   $("back").addEventListener("click", () => step(-1));
   $("next").addEventListener("click", () => step(1));
   $("faint").addEventListener("change", () => { state.faint = $("faint").checked; paint(); });
+  let again = 0;                        // a new width wraps the texts anew
+  addEventListener("resize", () => { cancelAnimationFrame(again); again = requestAnimationFrame(steady); });
   addEventListener("keydown", (e) => {
     if (state.tab !== "build" || e.target.matches("input[type=range]")) return;
     if (e.key === "ArrowRight") step(1);
@@ -317,6 +352,7 @@ function tab(name) {
   for (const t of document.querySelectorAll(".tab")) t.hidden = t.id !== name;
   for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", String(same(state.focus, b.what)));
   $("step").value = state.step;
+  steady();
   stepWord();
   paint();
 }
@@ -328,13 +364,15 @@ function step(by) {
   paint();
 }
 
+const STEP_WORD = "One piece a step, from the stand up. The new piece is the orange one.", LAST_WORD = "That is the last piece.";
+
 function stepWord() {
   const n = state.guide ? state.guide.pieces.length : 1;
   if (state.tab === "build" && state.step === n && state.guide && finished !== state.guide) {
     finished = state.guide;
     track("build_complete", { pieces: n });
   }
-  $("step-word").textContent = state.step === n ? "That is the last piece." : "One piece a step, from the stand up. The new piece is the orange one.";
+  $("step-word").textContent = state.step === n ? LAST_WORD : STEP_WORD;
   $("back").disabled = state.step === 1;
   $("next").disabled = state.step === n;
 }
