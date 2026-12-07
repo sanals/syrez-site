@@ -65,7 +65,7 @@ function listing(list, asked, why) {
   $("hint").hidden = true;
   const box = el("div", "listing");
   box.id = "listing";
-  box.append(el("p", null, why || (asked ? `There is no guide named "${asked}" here.` : "Pick a model to see where its pieces go, or open your print file.")));
+  box.append(el("p", null, why || (asked ? `There is no guide named "${asked}" here.` : "Pick a model to see where its pieces go, or open the Christmas tree 3MF file.")));
   const ul = el("ul");
   for (const m of list) { const a = el("a", null, m.title); a.href = `#${m.id}`; const li = el("li"); li.append(a); ul.append(li); }
   box.append(ul);
@@ -172,7 +172,7 @@ const WHY = {
   not3mf: "That file is not a 3D print project. Open the tree's .3mf file.",
   big: "That file is too large for this page.",
   browser: "This browser cannot open print files. Try a recent Chrome, Edge, Firefox or Safari.",
-  noassemble: "This file does not say where its pieces go, so the page cannot show it put together. Open the print file from the tree's model page, or the file named put_together_view.",
+  noassemble: "This file does not say where its pieces go, so the page cannot show it put together. Open the Christmas tree 3MF file you downloaded from the tree's model page.",
 };
 
 async function open(file) {

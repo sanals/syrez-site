@@ -175,7 +175,7 @@ export async function readKit(buf, fileName) {
   }
   const shown = plateRows.length;
   return {
-    title: "Your print file",
+    title: "Your Christmas tree file",
     sub: `${pieces.length} pieces on ${shown} plates, read from your file ${fileName}. Plate numbers and names are those in that file.`,
     plates: plateRows, shapes, pieces, frames,
   };
