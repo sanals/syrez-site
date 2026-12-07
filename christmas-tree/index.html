@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Where each piece goes</title>
+  <meta name="description" content="Point at any piece of the printed kit to see its name and the plate it prints on, or build it step by step. Open your own print file to see its pieces.">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {"imports": {"three": "./vendor/three.module.min.js", "three/addons/OrbitControls.js": "./vendor/OrbitControls.js"}}
+  </script>
+</head>
+<body>
+  <main id="app">
+    <div id="stage">
+      <canvas id="view" aria-label="The model put together. Drag to turn it, pinch or scroll to zoom."></canvas>
+      <div id="tip" hidden></div>
+      <p id="hint">Drag to turn. Point at a piece, or tap it.</p>
+      <p id="wait">Loading the model…</p>
+      <div id="drop" aria-hidden="true"><p>Drop the .3mf file to open it</p></div>
+    </div>
+    <aside id="panel">
+      <header>
+        <p class="eyebrow">Where each piece goes</p>
+        <h1 id="title">&nbsp;</h1>
+        <p id="sub" class="quiet"></p>
+        <div class="load">
+          <label class="file"><input id="file" type="file" accept=".3mf"><span>Open your print file (.3mf)</span></label>
+          <p id="load-note" class="quiet" aria-live="polite">Got the tree's print file? Open it, or drop it here, to see that file's own pieces and plates. It stays on your device.</p>
+        </div>
+      </header>
+      <section id="card" aria-live="polite"></section>
+      <nav id="tabs" role="tablist">
+        <button role="tab" data-tab="plates" aria-selected="true">Plates</button>
+        <button role="tab" data-tab="shapes" aria-selected="false">Pieces</button>
+        <button role="tab" data-tab="build" aria-selected="false">Build it</button>
+      </nav>
+      <section id="plates" class="tab"><ol class="rows" id="plate-rows"></ol></section>
+      <section id="shapes" class="tab" hidden><ul class="rows" id="shape-rows"></ul></section>
+      <section id="build" class="tab" hidden>
+        <p id="step-word" class="step"></p>
+        <input id="step" type="range" min="1" max="1" value="1" aria-label="Step">
+        <div class="pair">
+          <button id="back" type="button">Back</button>
+          <button id="next" type="button" class="main">Next piece</button>
+        </div>
+        <label class="check"><input id="faint" type="checkbox"> Show the pieces still to come, faintly</label>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="guide.js"></script>
+</body>
+</html>

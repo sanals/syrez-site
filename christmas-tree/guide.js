@@ -1,0 +1,382 @@
+// Where each piece goes: a kit put together, a piece under the pointer named with the plate it prints on.
+// Data: models/<id>/guide.json + guide.bin (pmg/generators/tree/guide.py; the format: docs/48-assembly-guide.md),
+// or a print file (.3mf) the visitor opens, read in the browser by kit3mf.js from its <assemble> items.
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/OrbitControls.js";
+import { readKit, KitError } from "./kit3mf.js";
+
+const $ = (id) => document.getElementById(id);
+const LIT = new THREE.Color("#f08a24"), PALE = new THREE.Color("#f3bd84"), PAPER = new THREE.Color("#ebe7df");
+const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+const query = new URLSearchParams(location.search);
+
+// model: {id?, title, sub, plates: [{name, pieces, colours}], shapes: [{name, tall, across, count, position, index,
+// runs, plates}], pieces: [[shape, plate]] in the order it is built, frames: [16 numbers row by row]}
+const state = { guide: null, meshes: [], frames: [], hover: -1, picked: -1, focus: null, tab: "plates", step: 1, faint: false };
+let renderer, scene, camera, controls, root, due = false;
+
+function say(text) { $("wait").textContent = text; $("wait").hidden = !text; }
+function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
+function pieces(n) { return n === 1 ? "1 piece" : `${n} pieces`; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function draw() { if (!due && renderer) { due = true; requestAnimationFrame(() => { due = false; renderer.render(scene, camera); }); } }
+
+async function start() {
+  openers();
+  let list = [];
+  try { list = await (await fetch("models/index.json", { cache: "no-cache" })).json(); } catch { /* no list: the address alone */ }
+  state.list = list;
+  // The model by "#id" (claude.ai passes only a plain hash to the page) or "?m=id" (a plain host).
+  const asked = (location.hash.slice(1) || query.get("m") || "").toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const id = asked || (list.length ? list[0].id : "");     // nothing asked: the first guide, the others linked under its title
+  if (!id || (list.length && !list.some((m) => m.id === id))) return listing(list, asked);
+  let guide, bin;
+  try {
+    const a = await fetch(`models/${id}/guide.json`, { cache: "no-cache" });
+    if (!a.ok) throw new Error("missing");
+    guide = await a.json();
+    const data = guide.data || "guide.bin";      // a host that serves no binary files: the same bytes as base64 in a .txt
+    const b = await fetch(`models/${id}/${data}`, { cache: "no-cache" });
+    if (!b.ok) throw new Error("missing");
+    bin = data.endsWith(".txt") ? Uint8Array.from(atob((await b.text()).trim()), (c) => c.charCodeAt(0)).buffer : await b.arrayBuffer();
+  } catch { return listing(list, asked, "This model's guide could not be loaded. Check your connection and reload the page."); }
+  if (guide.format !== 1 || bin.byteLength !== guide.bytes) return say("The page and this model's data do not match. Reload the page to get the newest of both.");
+  try { show(fromGuide(guide, bin)); } catch (e) { console.error(e); say("This browser could not draw the model in 3D."); }
+}
+
+function fromGuide(guide, bin) {
+  const shapes = guide.shapes.map((s) => {
+    const q = new Int16Array(bin.slice(s.points[0], s.points[0] + 6 * s.points[1]));
+    const [start, count, width] = s.faces;
+    return { name: s.name, tall: s.tall, across: s.across, count: s.count, runs: s.runs,
+      position: Float32Array.from(q, (x) => x * guide.step),
+      index: width === 4 ? new Uint32Array(bin.slice(start, start + 4 * count)) : new Uint16Array(bin.slice(start, start + 2 * count)) };
+  });
+  return {
+    id: guide.id, title: guide.title, plates: guide.plates, shapes,
+    sub: `${pieces(guide.pieces.length)} on ${guide.plates.length} plates. Plate numbers and names are those of the print file ${guide.file}.`,
+    pieces: guide.pieces.map((r) => [r[0], r[1]]),
+    frames: guide.pieces.map((r) => [r[2], r[3], r[4], r[11], r[5], r[6], r[7], r[12], r[8], r[9], r[10], r[13], 0, 0, 0, 1]),
+  };
+}
+
+function listing(list, asked, why) {
+  say("");
+  $("hint").hidden = true;
+  const box = el("div", "listing");
+  box.id = "listing";
+  box.append(el("p", null, why || (asked ? `There is no guide named "${asked}" here.` : "Pick a model to see where its pieces go, or open your print file.")));
+  const ul = el("ul");
+  for (const m of list) { const a = el("a", null, m.title); a.href = `#${m.id}`; const li = el("li"); li.append(a); ul.append(li); }
+  box.append(ul);
+  $("stage").append(box);
+  $("title").textContent = "Assembly guides";
+}
+
+// ---- the 3D view, made once -------------------------------------------------------------------------------------
+function setup() {
+  renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color("#f4f2ee");
+  camera = new THREE.PerspectiveCamera(32, 1, 1, 10000);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(-0.5, 0.9, 1);
+  camera.add(sun);
+  scene.add(camera, new THREE.HemisphereLight(0xffffff, 0xb5ad9e, 1.5));
+  root = new THREE.Group();       // the kit's up is z, the page's is y
+  root.rotation.x = -Math.PI / 2;
+  scene.add(root);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = false;
+  controls.addEventListener("change", draw);
+  new ResizeObserver(fit).observe($("stage"));
+  wire();
+  pointer();
+}
+
+function show(model) {
+  if (!renderer) setup();
+  for (const m of state.meshes) { root.remove(m); m.geometry.dispose(); m.dispose(); }
+  Object.assign(state, { guide: model, meshes: [], hover: -1, picked: -1, focus: null, step: 1 });
+  state.frames = model.frames.map((f) => new THREE.Matrix4().set(...f));
+  $("listing")?.remove();
+  $("hint").hidden = false;
+
+  const of = model.shapes.map(() => []);
+  model.pieces.forEach((r, k) => of[r[0]].push(k));
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.85, metalness: 0 });
+  const box = new THREE.Box3(), one = new THREE.Box3();
+  model.shapes.forEach((s, i) => {
+    s.plates = [...new Set(of[i].map((k) => model.pieces[k][1]))].sort((a, b) => a - b);
+    if (!of[i].length) return;
+    const at = new THREE.BufferAttribute(s.position, 3);
+    for (const [from, n, colour] of s.runs) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", at);
+      g.setIndex(new THREE.BufferAttribute(s.index.subarray(from, from + n), 1));
+      g.computeBoundingSphere();
+      g.computeBoundingBox();
+      const mesh = new THREE.InstancedMesh(g, material, of[i].length);
+      mesh.userData = { pieces: of[i], base: new THREE.Color(colour) };
+      mesh.frustumCulled = false;
+      of[i].forEach((k, j) => { mesh.setMatrixAt(j, state.frames[k]); mesh.setColorAt(j, mesh.userData.base); box.union(one.copy(g.boundingBox).applyMatrix4(state.frames[k])); });
+      mesh.computeBoundingSphere();     // once, with every piece in its place: the pick's first test
+      root.add(mesh);
+      state.meshes.push(mesh);
+    }
+  });
+
+  // the whole model in view, turned about its middle
+  const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  const middle = new THREE.Vector3(mid.x, mid.z, -mid.y), tall = Math.max(size.z, size.x, size.y);
+  controls.target.copy(middle);
+  controls.minDistance = tall * 0.25;
+  controls.maxDistance = tall * 6;
+  camera.position.copy(middle).add(new THREE.Vector3(0.55, 0.28, 1).normalize().multiplyScalar(tall * 2.35));
+  controls.update();
+  fit();
+
+  $("title").textContent = model.title;
+  $("sub").textContent = model.sub;
+  $("others")?.remove();
+  const others = model.id ? (state.list || []).filter((m) => m.id !== model.id) : [];
+  if (others.length) {     // several guides on one page: a way to the others (owner 2026-12-06, his 35 cm tree)
+    const p = el("p", "others", "Other guides: ");
+    p.id = "others";
+    others.forEach((m, i) => { const a = el("a", null, m.title); a.href = `#${m.id}`; p.append(...(i ? [", ", a] : [a])); });
+    $("sub").after(p);
+  }
+  document.title = `${model.title}: where each piece goes`;
+  rows();
+  $("step").max = model.pieces.length;
+  const plate = model.id ? +query.get("plate") : 0, step = model.id ? +query.get("step") : 0;
+  if (step >= 1 && step <= model.pieces.length) { state.step = step; tab("build"); }
+  else { tab(state.tab === "build" ? "build" : "plates"); if (plate >= 1 && plate <= model.plates.length) focus({ plate }); }
+  say("");
+  paint();
+}
+
+function fit() {
+  const w = $("stage").clientWidth, h = $("stage").clientHeight;
+  if (!w || !h || !renderer) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  draw();
+}
+
+// ---- opening a print file -----------------------------------------------------------------------------------------
+const WHY = {
+  notzip: "That file is not a 3D print project. Open the tree's .3mf file.",
+  not3mf: "That file is not a 3D print project. Open the tree's .3mf file.",
+  big: "That file is too large for this page.",
+  browser: "This browser cannot open print files. Try a recent Chrome, Edge, Firefox or Safari.",
+  noassemble: "This file does not say where its pieces go, so the page cannot show it put together. Open the print file from the tree's model page, or the file named put_together_view.",
+};
+
+async function open(file) {
+  if (!file) return;
+  $("load-note").textContent = "";
+  if (!/\.3mf$/i.test(file.name)) { $("load-note").textContent = WHY.notzip; return; }
+  say(`Reading ${file.name}…`);
+  try {
+    const model = await readKit(await file.arrayBuffer(), file.name);
+    show(model);
+    $("load-note").textContent = `Showing your file ${file.name}. It stayed on this device: nothing was uploaded.`;
+  } catch (e) {
+    console.error(e);
+    say("");
+    $("load-note").textContent = e instanceof KitError ? WHY[e.message] : "This file could not be read. " + WHY.notzip;
+  }
+}
+
+function openers() {
+  $("file").addEventListener("change", (e) => { open(e.target.files[0]); e.target.value = ""; });
+  let depth = 0;
+  const has = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  addEventListener("dragenter", (e) => { if (!has(e)) return; e.preventDefault(); depth++; document.body.classList.add("dropping"); });
+  addEventListener("dragover", (e) => { if (has(e)) e.preventDefault(); });
+  addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dropping"); } });
+  addEventListener("drop", (e) => {
+    if (!has(e)) return;
+    e.preventDefault();
+    depth = 0;
+    document.body.classList.remove("dropping");
+    open(e.dataTransfer.files[0]);
+  });
+}
+
+// ---- what is lit ----------------------------------------------------------------------------------------------
+function shown(k) { return state.tab !== "build" || k < state.step || state.faint; }
+
+function paint() {
+  const g = state.guide, c = new THREE.Color();
+  if (!g) return;
+  const now = state.tab === "build" ? state.step - 1 : (state.hover >= 0 ? state.hover : state.picked);
+  const like = now >= 0 ? g.pieces[now][0] : -1;
+  for (const mesh of state.meshes) {
+    const { pieces: ks, base } = mesh.userData;
+    ks.forEach((k, j) => {
+      const row = g.pieces[k];
+      mesh.setMatrixAt(j, shown(k) ? state.frames[k] : HIDDEN);
+      if (k === now) c.copy(LIT);
+      else if (state.tab === "build") k < state.step ? c.copy(base) : c.copy(base).lerp(PAPER, 0.86);
+      else if (state.focus) (state.focus.plate === row[1] || state.focus.shape === row[0]) ? c.copy(PALE) : c.copy(base).lerp(PAPER, 0.82);
+      else if (row[0] === like) c.copy(PALE);
+      else c.copy(base);
+      mesh.setColorAt(j, c);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  }
+  card(now);
+  draw();
+}
+
+function card(k) {
+  const g = state.guide, box = $("card");
+  box.replaceChildren();
+  box.classList.toggle("on", k >= 0);
+  if (k < 0) {
+    if (state.focus && state.focus.plate) {
+      const p = g.plates[state.focus.plate - 1];
+      box.append(el("h2", null, `Plate ${state.focus.plate} of ${g.plates.length}`), el("p", "where", p.name),
+        el("p", null, `${pieces(p.pieces)}, printed in ${p.colours.join(" and ")}. They are the lit ones.`));
+    } else if (state.focus) {
+      const s = g.shapes[state.focus.shape];
+      box.append(el("h2", null, cap(s.name)), el("p", "where", where(s)), el("p", null, `The model takes ${s.count}. They are the lit ones.`));
+    } else box.append(el("h2", null, "Point at a piece"), el("p", null, "Its name and the plate it prints on show here. Or pick a plate below to see where its pieces go."));
+    return;
+  }
+  const row = g.pieces[k], s = g.shapes[row[0]];
+  if (state.tab === "build") box.append(el("p", null, `Step ${k + 1} of ${g.pieces.length}`));
+  box.append(el("h2", null, cap(s.name)), el("p", "where", `Plate ${row[1]} of ${g.plates.length}: ${g.plates[row[1] - 1].name}`),
+    el("p", null, `Prints ${s.tall} mm tall, ${s.across} mm across. ` + (s.count > 1 ? `The model takes ${s.count} of these${s.plates.length > 1 ? ` (${where(s).toLowerCase()})` : ""}; they are alike, any one fits here.` : "The only one.")));
+}
+
+function where(s) {
+  const n = s.plates;
+  return n.length === 1 ? `Plate ${n[0]}` : `Plates ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
+
+// ---- the lists ------------------------------------------------------------------------------------------------
+function rows() {
+  const g = state.guide;
+  $("plate-rows").replaceChildren();
+  $("shape-rows").replaceChildren();
+  g.plates.forEach((p, i) => $("plate-rows").append(row(String(i + 1), p.name, `${pieces(p.pieces)} · ${p.colours.join(" and ")}`, { plate: i + 1 })));
+  g.shapes.forEach((s, i) => { if (s.count) $("shape-rows").append(row(String(s.count), cap(s.name), `${where(s)} · ${s.tall} mm tall`, { shape: i })); });
+}
+
+function wire() {
+  for (const b of $("tabs").children) b.addEventListener("click", () => tab(b.dataset.tab));
+  $("step").addEventListener("input", () => { state.step = +$("step").value; paint(); stepWord(); });
+  $("back").addEventListener("click", () => step(-1));
+  $("next").addEventListener("click", () => step(1));
+  $("faint").addEventListener("change", () => { state.faint = $("faint").checked; paint(); });
+  addEventListener("keydown", (e) => {
+    if (state.tab !== "build" || e.target.matches("input[type=range]")) return;
+    if (e.key === "ArrowRight") step(1);
+    if (e.key === "ArrowLeft") step(-1);
+  });
+}
+
+function row(n, name, more, what) {
+  const li = el("li"), b = el("button");
+  b.type = "button";
+  b.setAttribute("aria-pressed", "false");
+  b.append(el("span", "n", n), el("span", "name", name), el("span", "more", more));
+  b.what = what;
+  b.addEventListener("click", () => focus(same(state.focus, what) ? null : what));
+  li.append(b);
+  return li;
+}
+
+function same(a, b) { return !!a && !!b && a.plate === b.plate && a.shape === b.shape; }
+
+function focus(what) {
+  state.focus = what;
+  state.picked = -1;
+  if (what && state.tab === "build") return tab(what.plate ? "plates" : "shapes");
+  for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", String(same(what, b.what)));
+  paint();
+}
+
+function tab(name) {
+  state.tab = name;
+  if (name === "build") { state.focus = null; state.picked = -1; state.hover = -1; }
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  for (const t of document.querySelectorAll(".tab")) t.hidden = t.id !== name;
+  for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", String(same(state.focus, b.what)));
+  $("step").value = state.step;
+  stepWord();
+  paint();
+}
+
+function step(by) {
+  state.step = Math.min(state.guide.pieces.length, Math.max(1, state.step + by));
+  $("step").value = state.step;
+  stepWord();
+  paint();
+}
+
+function stepWord() {
+  const n = state.guide ? state.guide.pieces.length : 1;
+  $("step-word").textContent = state.step === n ? "That is the last piece." : "One piece a step, from the stand up. The new piece is the orange one.";
+  $("back").disabled = state.step === 1;
+  $("next").disabled = state.step === n;
+}
+
+// ---- the pointer ----------------------------------------------------------------------------------------------
+function pointer() {
+  const view = $("view"), ray = new THREE.Raycaster(), at = new THREE.Vector2(), tip = $("tip");
+  let down = null, moved = null, wait = false;
+
+  function pick(e) {
+    const r = view.getBoundingClientRect();
+    at.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+    ray.setFromCamera(at, camera);
+    for (const hit of ray.intersectObjects(state.meshes, false)) {
+      const k = hit.object.userData.pieces[hit.instanceId];
+      if (state.tab !== "build" || k < state.step) return k;
+    }
+    return -1;
+  }
+
+  function label(e, k) {
+    if (k < 0 || e.pointerType !== "mouse") { tip.hidden = true; return; }
+    const g = state.guide, row = g.pieces[k], s = g.shapes[row[0]], r = $("stage").getBoundingClientRect();
+    tip.replaceChildren(el("b", null, cap(s.name)), el("span", null, `Plate ${row[1]}: ${g.plates[row[1] - 1].name}`));
+    tip.hidden = false;
+    const x = e.clientX - r.left + 16, y = e.clientY - r.top + 16;
+    tip.style.left = `${Math.min(x, r.width - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(y, r.height - tip.offsetHeight - 8)}px`;
+  }
+
+  view.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; tip.hidden = true; });
+  view.addEventListener("pointermove", (e) => {
+    if (e.buttons || e.pointerType !== "mouse" || state.tab === "build") { if (e.buttons) tip.hidden = true; return; }
+    moved = e;
+    if (wait) return;
+    wait = true;
+    requestAnimationFrame(() => {       // one pick a frame, of the last place the pointer was
+      wait = false;
+      const k = pick(moved);
+      label(moved, k);
+      if (k !== state.hover) { state.hover = k; paint(); }
+    });
+  });
+  view.addEventListener("pointerleave", () => { tip.hidden = true; if (state.hover >= 0) { state.hover = -1; paint(); } });
+  view.addEventListener("pointerup", (e) => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;       // a drag turned the model
+    const k = pick(e);
+    if (state.tab === "build") { if (k >= 0) { state.step = k + 1; $("step").value = state.step; stepWord(); paint(); } return; }
+    state.picked = k === state.picked ? -1 : k;
+    if (e.pointerType !== "mouse") state.hover = -1;
+    paint();
+  });
+}
+
+addEventListener("hashchange", () => location.reload());     // another guide picked: start again with it
+start();
