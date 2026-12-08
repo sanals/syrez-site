@@ -52,7 +52,8 @@
       </section>
       <section id="compare" class="tab" hidden>
         <p id="cmp-word" class="step"></p>
-        <label id="cmp-open" class="file"><input id="file2" type="file" accept=".3mf"><span>Open the tree you already printed</span></label>
+        <ul id="cmp-files" class="files"></ul>
+        <label id="cmp-open" class="file"><input id="file2" type="file" accept=".3mf" multiple><span>Open the tree you already printed</span></label>
         <p id="cmp-note" class="quiet" aria-live="polite"></p>
         <div id="cmp-out" hidden>
           <div id="cmp-view" class="seg" role="group" aria-label="Which pieces to show">
@@ -62,7 +63,15 @@
           </div>
           <p id="cmp-key" class="quiet"></p>
           <label id="cmp-any" class="check" hidden><input id="any" type="checkbox"> <span></span></label>
-          <h3>Plate by plate <small>the number is how many pieces to print</small></h3>
+          <div class="make">
+            <h3>Print only what is left</h3>
+            <p class="quiet">Open the file you print this tree from. The page writes a copy with only the pieces still to print. Plates you can skip are left out.</p>
+            <label class="file"><input id="file3" type="file" accept=".3mf"><span>Make the print file of what is left</span></label>
+            <p id="make-note" class="quiet" aria-live="polite"></p>
+            <a id="make-save" class="save" hidden></a>
+            <ol id="make-plates" class="made"></ol>
+          </div>
+          <h3>Plate by plate <small>in the file shown; the number is how many to print</small></h3>
           <ol class="rows" id="cmp-plates"></ol>
           <h3>Piece by piece</h3>
           <ul class="rows" id="cmp-shapes"></ul>

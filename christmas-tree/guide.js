@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 import { readKit, KitError } from "./kit3mf.js";
 import { compare } from "./compare.js";
+import { topUp } from "./topup.js";
 
 // Visit counting: a no-op unless the hosting copy loads Google Analytics (syrez-site's update script adds the tag;
 // this repo's page never does). Never breaks the page; never sends a file name or anything a visitor typed.
@@ -18,10 +19,11 @@ const query = new URLSearchParams(location.search);
 
 // model: {id?, title, sub, plates: [{name, pieces, colours}], shapes: [{name, tall, across, count, position, index,
 // runs, plates}], pieces: [[shape, plate]] in the order it is built, frames: [16 numbers row by row]}
-// have: {model, name}, a kit the visitor printed before; cmp: what of the kit shown is in it (compare.js), only for
-// a kit read from a file; view: which pieces the Compare tab shows ("all", "have", "print"); any: other colours count.
+// have: [{model, name}], the kits the visitor printed before, added together; cmp: what of the kit shown is in them
+// (compare.js), only for a kit read from a file; view: which pieces the Compare tab shows ("all", "have", "print");
+// any: other colours count; made: the address of the print file of what is left, once written (topup.js).
 const state = { guide: null, meshes: [], frames: [], hover: -1, picked: -1, focus: null, tab: "plates", step: 1, faint: false,
-  have: null, cmp: null, view: "all", any: false };
+  have: [], cmp: null, view: "all", any: false, made: null };
 let renderer, scene, camera, controls, root, due = false;
 
 function say(text) { $("wait").textContent = text; $("wait").hidden = !text; }
@@ -205,7 +207,8 @@ async function open(file) {
 
 function openers() {
   $("file").addEventListener("change", (e) => { open(e.target.files[0]); e.target.value = ""; });
-  $("file2").addEventListener("change", (e) => { openPrinted(e.target.files[0]); e.target.value = ""; });
+  $("file2").addEventListener("change", (e) => { openPrinted(e.target.files); e.target.value = ""; });
+  $("file3").addEventListener("change", (e) => { makeLeft(e.target.files[0]); e.target.value = ""; });
   let depth = 0;
   const has = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
   const second = () => state.tab === "compare" && !!state.guide && !state.guide.id;     // a drop on the Compare tab: the printed kit
@@ -223,44 +226,106 @@ function openers() {
     e.preventDefault();
     depth = 0;
     document.body.classList.remove("dropping");
-    (second() ? openPrinted : open)(e.dataTransfer.files[0]);
+    if (second()) openPrinted(e.dataTransfer.files); else open(e.dataTransfer.files[0]);
   });
 }
 
 // ---- a kit printed before, compared with the one shown ----------------------------------------------------------
-async function openPrinted(file) {
-  if (!file) return;
-  if (!/\.3mf$/i.test(file.name)) { $("cmp-note").textContent = WHY.notzip; return; }
-  $("cmp-note").textContent = `Reading ${file.name}…`;
+// One or more files at once; each is added to those already open (owner 2026-12-09: a 1 foot and a 2 foot tree
+// printed, a 3 foot one to build).
+async function openPrinted(list) {
+  const files = [...(list || [])];
+  if (!files.length) return;
+  if (files.some((f) => !/\.3mf$/i.test(f.name))) { $("cmp-note").textContent = WHY.notzip; return; }
+  $("cmp-note").textContent = `Reading ${files.map((f) => f.name).join(", ")}…`;
   try {
-    const model = await readKit(await file.arrayBuffer(), file.name, true);
-    Object.assign(state, { have: { model, name: file.name }, view: "all", any: false, focus: null, picked: -1 });
-    weigh();
-    for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", "false");
-    steady();
-    paint();
-    track("kit_compare", { result: "ok", pieces: state.cmp.need, printed: state.cmp.have });
+    for (const file of files) state.have.push({ model: await readKit(await file.arrayBuffer(), file.name, true), name: file.name });
+    Object.assign(state, { view: "all", focus: null, picked: -1 });
+    afresh();
+    track("kit_compare", { result: "ok", pieces: state.cmp.need, printed: state.cmp.have, files: state.have.length });
   } catch (e) {
     console.error(e);
+    afresh();             // the files read before one that failed stay counted
     track("kit_compare", { result: e instanceof KitError ? e.message : "unreadable" });
     $("cmp-note").textContent = !(e instanceof KitError) ? "This file could not be read. " + WHY.notzip
       : e.message === "noassemble" ? "The page found no pieces in that file. Open the .3mf file of the tree you printed." : WHY[e.message];
   }
 }
 
+function afresh() {
+  weigh();
+  for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", "false");
+  steady();
+  paint();
+}
+
+const printed = () => ({ shapes: state.have.flatMap((h) => h.model.shapes) });
+
+// ---- the print file of what is left ------------------------------------------------------------------------------
+// From the file the tree is printed from (the app's print_kit, its rows kept), which need not be the file shown: it
+// must hold the same pieces. Written here, saved by the visitor; nothing is uploaded.
+async function makeLeft(file) {
+  if (!file || !state.cmp) return;
+  unmake();
+  const note = (t) => { $("make-note").textContent = t; };
+  if (!/\.3mf$/i.test(file.name)) return note(WHY.notzip);
+  note(`Reading ${file.name}…`);
+  try {
+    const buf = await file.arrayBuffer(), kit = await readKit(buf, file.name, true);
+    if (compare(kit, state.guide, false).print || compare(state.guide, kit, false).print) {
+      track("kit_topup", { result: "other_tree" });
+      return note("That file holds other pieces than the tree shown. Open the file you print this tree from.");
+    }
+    const r = await topUp(buf, kit, compare(kit, printed(), state.any));
+    if (!r) return note("Nothing is left to print: you have every piece of this tree.");
+    const name = `${file.name.replace(/\.3mf$/i, "")} - left to print.3mf`, a = $("make-save");
+    a.href = state.made = URL.createObjectURL(r.blob);
+    a.download = name;
+    a.textContent = `Save “${name}”`;
+    a.hidden = false;
+    const all = r.plates.length + r.skipped;
+    note(`${pieces(r.pieces)} on ${r.plates.length} plates` + (r.skipped ? ` (${r.skipped} of the ${all} plates left out).` : ".") +
+      " The rows and print settings are those of your file. Plates that lost pieces keep their layout, with gaps.");
+    $("make-plates").replaceChildren(...r.plates.map((p) => el("li", null, p.name)));
+    track("kit_topup", { result: "ok", pieces: r.pieces, plates: r.plates.length });
+  } catch (e) {
+    console.error(e);
+    track("kit_topup", { result: e instanceof KitError ? e.message : "unreadable" });
+    note(e instanceof KitError ? WHY[e.message] : "The page could not write that file. " + WHY.notzip);
+  }
+}
+
+function unmake() {
+  if (state.made) URL.revokeObjectURL(state.made);
+  state.made = null;
+  $("make-save").hidden = true;
+  $("make-note").textContent = "";
+  $("make-plates").replaceChildren();
+}
+
 const CMP_ASK = "Printed another tree before? Open its 3MF file. The page then shows which pieces of this tree you already have, and which are left to print.";
 const CMP_FIRST = "This compares two 3MF files. First open the tree you want to build, with the button at the top of this panel. Then come back to this tab and open the tree you already printed.";
 const KEY = { all: "Orange: still to print. In their own colours: the pieces you already have.", have: "Only the pieces you already have.", print: "Only the pieces still to print." };
 
-// The Compare tab made anew: for another kit shown, another printed kit, or the colour box ticked.
+// The Compare tab made anew: for another kit shown, a printed kit added or taken away, or the colour box ticked.
 function weigh() {
   const g = state.guide, own = !!g && !g.id, h = state.have;
-  const c = state.cmp = own && h ? compare(g, h.model, state.any) : null;
+  const c = state.cmp = own && h.length ? compare(g, printed(), state.any) : null;
+  unmake();
+  $("cmp-files").replaceChildren(...(own ? h : []).map((f, i) => {
+    const li = el("li"), x = el("button", null, "Remove");
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove ${f.name}`);
+    x.addEventListener("click", () => { state.have.splice(i, 1); afresh(); });
+    li.append(el("span", null, `${f.name} · ${pieces(f.model.pieces.length)}`), x);
+    return li;
+  }));
+  $("cmp-open").lastElementChild.textContent = h.length ? "Add another tree you printed" : "Open the tree you already printed";
   $("cmp-word").textContent = own ? CMP_ASK : CMP_FIRST;
   $("cmp-word").hidden = !!c;
   $("cmp-open").hidden = !own;
   $("cmp-out").hidden = !c;
-  $("cmp-note").textContent = c ? `Compared with ${h.name}. Both files stayed on this device.` : "";
+  $("cmp-note").textContent = !c ? "" : (h.length > 1 ? `Your ${h.length} printed trees are added together.` : "") + " The files stayed on this device.";
   if (!c) return;
   view(state.view);
   $("cmp-any").hidden = !c.other && !state.any;
@@ -462,7 +527,6 @@ function tab(name) {
   if (name === "build") { state.focus = null; state.picked = -1; state.hover = -1; }
   for (const b of $("tabs").children) b.setAttribute("aria-selected", String(b.dataset.tab === name));
   for (const t of document.querySelectorAll(".tab")) t.hidden = t.id !== name;
-  $("panel").classList.toggle("long", name === "compare");     // a small screen: the whole panel scrolls, its lists are long
   for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", String(same(state.focus, b.what)));
   $("step").value = state.step;
   steady();

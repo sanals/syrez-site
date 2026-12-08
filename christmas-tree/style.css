@@ -3,6 +3,7 @@
   --line: #e2ddd5; --line-2: #cfc8bd; --accent: #2f6f5e; --accent-soft: #e3efe9; --lit: #f08a24; --lit-soft: #fdebd6;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }      /* a button or row styled to show still hides (the save link, the colour box) */
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 #app { display: grid; grid-template-columns: minmax(0, 1fr) 360px; height: 100%; }
@@ -56,6 +57,16 @@ h1 { margin: 0; font-size: 20px; line-height: 1.2; text-wrap: balance; }
 #compare h3 small { margin-left: 4px; color: var(--ink-3); font-size: 12px; font-weight: 400; }
 #cmp-any { margin-top: 8px; }
 #cmp-spare { margin-top: 12px; }
+.files { margin: 0 0 8px; padding: 0; list-style: none; }
+.files li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 5px 0; font-size: 13.5px; }
+.files li span { min-width: 0; overflow-wrap: anywhere; }
+.files button { flex: none; padding: 3px 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.make { margin: 14px 0 4px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.make h3 { margin-top: 0 !important; }
+.make .quiet { margin-bottom: 8px; }
+.save { display: inline-block; margin-top: 8px; padding: 8px 12px; border-radius: 9px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; text-decoration: none; overflow-wrap: anywhere; }
+.made { margin: 8px 0 0; padding-left: 22px; color: var(--ink-2); font-size: 13px; }
+.made:empty { display: none; }
 .rows li.done .n { background: none; color: var(--ink-3); }
 .rows li.done .name { color: var(--ink-2); }
 .listing { position: absolute; inset: 0; overflow: auto; background: inherit; padding: 24px 16px; }   /* over the empty canvas, not under it */
@@ -85,8 +96,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   #load-note { margin: 0; font-size: 12px; }
   #card { min-height: 0; margin-bottom: 6px; padding: 8px 10px; }
   #hint { bottom: 8px; }
-  #panel.long { overflow-y: auto; }      /* the Compare tab: two lists under a button and a switch; the header scrolls away */
-  #panel.long > * { flex: none; }
-  #panel.long .tab { overflow: visible; }
-  #panel.long #tabs { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+  #panel { overflow-y: auto; }      /* every tab: the whole panel scrolls, its tabs kept at the top (owner 2026-12-09) */
+  #panel > * { flex: none; }
+  #panel .tab { overflow: visible; }
+  #tabs { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 }

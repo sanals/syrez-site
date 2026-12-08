@@ -4,7 +4,7 @@
 const text = new TextDecoder();
 
 // ---- the zip ----------------------------------------------------------------------------------------------------
-function unzip(buf) {
+export function unzip(buf) {
   const v = new DataView(buf), u8 = new Uint8Array(buf);
   let end = -1;
   for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
@@ -13,14 +13,21 @@ function unzip(buf) {
   let p = v.getUint32(end + 16, true);
   for (let k = v.getUint16(end + 10, true); k > 0; k--) {
     if (v.getUint32(p, true) !== 0x02014b50) throw new KitError("notzip");
-    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true);
+    const method = v.getUint16(p + 10, true), crc = v.getUint32(p + 16, true), size = v.getUint32(p + 20, true), full = v.getUint32(p + 24, true), nl = v.getUint16(p + 28, true);
     const off = v.getUint32(p + 42, true);
     if (size === 0xffffffff || off === 0xffffffff) throw new KitError("big");
-    files.set(text.decode(u8.subarray(p + 46, p + 46 + nl)).replace(/^\//, ""), { method, size, off });
+    files.set(text.decode(u8.subarray(p + 46, p + 46 + nl)).replace(/^\//, ""), { method, crc, size, full, off });
     p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
   }
   return {
     has: (name) => files.has(name),
+    names: () => [...files.keys()],
+    // a file as it lies in the zip, still packed: copied as it is into a file written anew (topup.js)
+    packed(name) {
+      const f = files.get(name);
+      const at = f.off + 30 + v.getUint16(f.off + 26, true) + v.getUint16(f.off + 28, true);
+      return { method: f.method, crc: f.crc, full: f.full, data: u8.subarray(at, at + f.size) };
+    },
     async read(name) {
       const f = files.get(name.replace(/^\//, ""));
       if (!f) return null;
@@ -147,7 +154,7 @@ export async function readKit(buf, fileName, loose = false) {
   }
 
   // a shape: the meshes of an object with their filaments, in the pose it prints in; alike objects share one
-  const shapeAt = new Map(), shapes = [], pieces = [], frames = [];
+  const shapeAt = new Map(), shapes = [], pieces = [], frames = [], sources = [];     // sources: the object and row place of each piece
   for (const it of items) {
     const top = files.get(mainPath).get(it.id);
     if (!top) continue;
@@ -170,6 +177,7 @@ export async function readKit(buf, fileName, loose = false) {
     shapes[s].count += 1;
     pieces.push([s, plateOf.get(it.id) || 1]);
     frames.push(it.frame);
+    sources.push({ id: it.id, only: it.only == null ? null : it.only });
   }
   if (!pieces.length) throw new KitError("noassemble");
 
@@ -189,7 +197,7 @@ export async function readKit(buf, fileName, loose = false) {
   return {
     title: "Your Christmas tree file",
     sub: `${pieces.length} pieces on ${shown} plates, read from your file ${fileName}. Plate numbers and names are those in that file.`,
-    plates: plateRows, shapes, pieces, frames,
+    plates: plateRows, shapes, pieces, frames, sources,
   };
 }
 

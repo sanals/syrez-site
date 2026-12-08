@@ -19,6 +19,8 @@ nothing there). Page views, scrolls and outbound clicks come from GA's enhanced 
   compare_view, `content_id` all / have / print, on the Compare tab's switch.
 - `build_complete`: the last build step reached, once per model shown; `pieces`.
 - `kit_compare`: a second file (a tree printed before) compared with the one shown; `result` as `kit_file_open`,
-  `pieces` the tree takes, `printed` of them already in the other file. No file name is sent.
+  `pieces` the tree takes, `printed` of them already in the other files, `files` how many printed trees are open. No file name is sent.
+- `kit_topup`: the print file of what is left written; `result` ok, other_tree or a reader's error code, `pieces`,
+  `plates` in it. No file name is sent.
 
 Check: GA, Reports, Realtime (within a minute); standard reports take about a day.
