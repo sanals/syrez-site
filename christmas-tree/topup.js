@@ -88,14 +88,45 @@ export async function topUp(buf, kit, cmp) {
   const named = new Map();                                // an object that lost pieces: its new name
   for (const id of gone.keys()) if (!all(id)) named.set(id, say(left(id)));
 
-  // the model: objects and their build items gone, rows' components taken out
+  // Plates lie in a grid in the project, a bed and a fifth apart, ceil(sqrt(plates)) to a row (Bambu Studio's
+  // compute_colum_count and LOGICAL_PART_PLATE_GAP; read off the 36 and 61 cm kits); the slicer finds an object's
+  // plate from where it lies. With plates dropped the grid is smaller, so every object kept is moved from its old
+  // plate's place to its new one's. Without this the slicer refused the 36 cm file's plates 3 and 4 (2026-12-09).
+  const order = [...settings.matchAll(/<plate>([\s\S]*?)<\/plate>/g)].map((m) => [...m[1].matchAll(/key="object_id" value="(\d+)"/g)].map((x) => x[1]));
+  const stay = order.filter((ids) => ids.some((id) => !all(id)));
+  let bed = [256, 256];
+  try {
+    const area = JSON.parse((await zip.read("Metadata/project_settings.config")) || "{}").printable_area;
+    if (Array.isArray(area) && area.length) bed = [0, 1].map((k) => Math.max(...area.map((p) => +String(p).split("x")[k])));
+  } catch { /* the A1's bed */ }
+  const cols = (k) => Math.max(1, Math.ceil(Math.sqrt(k) - 1e-9));
+  const cell = (i, c) => [(i % c) * bed[0] * 1.2, -Math.floor(i / c) * bed[1] * 1.2];
+  const shift = new Map();
+  order.forEach((ids, i) => {
+    const j = stay.indexOf(ids);
+    if (j < 0) return;
+    const a = cell(i, cols(order.length)), b = cell(j, cols(stay.length));
+    for (const id of ids) shift.set(id, [b[0] - a[0], b[1] - a[1]]);
+  });
+
+  // the model: objects and their build items gone, rows' components taken out, build items moved to their plate
   model = model.replace(/[ \t]*<object id="(\d+)"[\s\S]*?<\/object>[ \t]*\r?\n?/g, (blk, id) => {
     if (!gone.has(id)) return blk;
     if (all(id)) return "";
     let i = -1;
     return blk.replace(/[ \t]*<component\b[^>]*\/>[ \t]*\r?\n?/g, (c) => (++i, gone.get(id).has(i) ? "" : c));
   });
-  model = model.replace(/[ \t]*<item objectid="(\d+)"[^>]*\/>[ \t]*\r?\n?/g, (it, id) => (all(id) ? "" : it));
+  model = model.replace(/[ \t]*<item objectid="(\d+)"[^>]*\/>[ \t]*\r?\n?/g, (it, id) => {
+    if (all(id)) return "";
+    const d = shift.get(id);
+    if (!d || (!d[0] && !d[1])) return it;
+    return it.replace(/transform="([^"]+)"/, (_, t) => {
+      const v = t.trim().split(/\s+/).map(Number);
+      v[9] += d[0];
+      v[10] += d[1];
+      return `transform="${v.map((x) => +x.toFixed(6)).join(" ")}"`;
+    });
+  });
 
   // the settings: the same objects and parts, then the plates: emptied ones dropped, the rest numbered again
   settings = settings.replace(/[ \t]*<object id="(\d+)">[\s\S]*?<\/object>[ \t]*\r?\n?/g, (blk, id) => {
@@ -114,6 +145,9 @@ export async function topUp(buf, kit, cmp) {
     n++;
     let out = blk.replace(/[ \t]*<model_instance>[\s\S]*?<\/model_instance>[ \t]*\r?\n?/g, (mi) => (all(mi.match(/key="object_id" value="(\d+)"/)[1]) ? "" : mi))
       .replace(/(key="plater_id" value=")\d+/, `$1${n}`);
+    // A plate of one object says nothing of its order, as the app writes it (docs/47 section 19: "a plate of one
+    // row says nothing").
+    if (kept.length === 1) out = out.replace(/[ \t]*<metadata key="print_sequence" value="by object"\/>[ \t]*\r?\n?/, "");
     const was = (blk.match(/key="plater_name" value="([^"]*)"/) || [])[1];
     let name = was == null ? `Plate ${n}` : plain(was);
     if (ids.some((id) => gone.has(id))) {
