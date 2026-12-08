@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 import { readKit, KitError } from "./kit3mf.js";
+import { compare } from "./compare.js";
 
 // Visit counting: a no-op unless the hosting copy loads Google Analytics (syrez-site's update script adds the tag;
 // this repo's page never does). Never breaks the page; never sends a file name or anything a visitor typed.
@@ -17,7 +18,10 @@ const query = new URLSearchParams(location.search);
 
 // model: {id?, title, sub, plates: [{name, pieces, colours}], shapes: [{name, tall, across, count, position, index,
 // runs, plates}], pieces: [[shape, plate]] in the order it is built, frames: [16 numbers row by row]}
-const state = { guide: null, meshes: [], frames: [], hover: -1, picked: -1, focus: null, tab: "plates", step: 1, faint: false };
+// have: {model, name}, a kit the visitor printed before; cmp: what of the kit shown is in it (compare.js), only for
+// a kit read from a file; view: which pieces the Compare tab shows ("all", "have", "print"); any: other colours count.
+const state = { guide: null, meshes: [], frames: [], hover: -1, picked: -1, focus: null, tab: "plates", step: 1, faint: false,
+  have: null, cmp: null, view: "all", any: false };
 let renderer, scene, camera, controls, root, due = false;
 
 function say(text) { $("wait").textContent = text; $("wait").hidden = !text; }
@@ -154,10 +158,11 @@ function show(model) {
   }
   document.title = `${model.title}: where each piece goes`;
   rows();
+  weigh();
   $("step").max = model.pieces.length;
   const plate = model.id ? +query.get("plate") : 0, step = model.id ? +query.get("step") : 0;
   if (step >= 1 && step <= model.pieces.length) { state.step = step; tab("build"); }
-  else { tab(state.tab === "build" ? "build" : "plates"); if (plate >= 1 && plate <= model.plates.length) focus({ plate }); }
+  else { tab(state.tab === "build" || state.tab === "compare" ? state.tab : "plates"); if (plate >= 1 && plate <= model.plates.length) focus({ plate }); }
   say("");
   paint();
 }
@@ -200,9 +205,17 @@ async function open(file) {
 
 function openers() {
   $("file").addEventListener("change", (e) => { open(e.target.files[0]); e.target.value = ""; });
+  $("file2").addEventListener("change", (e) => { openPrinted(e.target.files[0]); e.target.value = ""; });
   let depth = 0;
   const has = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-  addEventListener("dragenter", (e) => { if (!has(e)) return; e.preventDefault(); depth++; document.body.classList.add("dropping"); });
+  const second = () => state.tab === "compare" && !!state.guide && !state.guide.id;     // a drop on the Compare tab: the printed kit
+  addEventListener("dragenter", (e) => {
+    if (!has(e)) return;
+    e.preventDefault();
+    depth++;
+    $("drop").firstElementChild.textContent = second() ? "Drop the 3MF file of the tree you already printed" : "Drop the .3mf file to open it";
+    document.body.classList.add("dropping");
+  });
   addEventListener("dragover", (e) => { if (has(e)) e.preventDefault(); });
   addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dropping"); } });
   addEventListener("drop", (e) => {
@@ -210,24 +223,107 @@ function openers() {
     e.preventDefault();
     depth = 0;
     document.body.classList.remove("dropping");
-    open(e.dataTransfer.files[0]);
+    (second() ? openPrinted : open)(e.dataTransfer.files[0]);
   });
 }
 
+// ---- a kit printed before, compared with the one shown ----------------------------------------------------------
+async function openPrinted(file) {
+  if (!file) return;
+  if (!/\.3mf$/i.test(file.name)) { $("cmp-note").textContent = WHY.notzip; return; }
+  $("cmp-note").textContent = `Reading ${file.name}…`;
+  try {
+    const model = await readKit(await file.arrayBuffer(), file.name, true);
+    Object.assign(state, { have: { model, name: file.name }, view: "all", any: false, focus: null, picked: -1 });
+    weigh();
+    for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", "false");
+    steady();
+    paint();
+    track("kit_compare", { result: "ok", pieces: state.cmp.need, printed: state.cmp.have });
+  } catch (e) {
+    console.error(e);
+    track("kit_compare", { result: e instanceof KitError ? e.message : "unreadable" });
+    $("cmp-note").textContent = !(e instanceof KitError) ? "This file could not be read. " + WHY.notzip
+      : e.message === "noassemble" ? "The page found no pieces in that file. Open the .3mf file of the tree you printed." : WHY[e.message];
+  }
+}
+
+const CMP_ASK = "Printed another tree before? Open its 3MF file. The page then shows which pieces of this tree you already have, and which are left to print.";
+const CMP_FIRST = "This compares two 3MF files. First open the tree you want to build, with the button at the top of this panel. Then come back to this tab and open the tree you already printed.";
+const KEY = { all: "Orange: still to print. In their own colours: the pieces you already have.", have: "Only the pieces you already have.", print: "Only the pieces still to print." };
+
+// The Compare tab made anew: for another kit shown, another printed kit, or the colour box ticked.
+function weigh() {
+  const g = state.guide, own = !!g && !g.id, h = state.have;
+  const c = state.cmp = own && h ? compare(g, h.model, state.any) : null;
+  $("cmp-word").textContent = own ? CMP_ASK : CMP_FIRST;
+  $("cmp-word").hidden = !!c;
+  $("cmp-open").hidden = !own;
+  $("cmp-out").hidden = !c;
+  $("cmp-note").textContent = c ? `Compared with ${h.name}. Both files stayed on this device.` : "";
+  if (!c) return;
+  view(state.view);
+  $("cmp-any").hidden = !c.other && !state.any;
+  $("any").checked = state.any;
+  $("cmp-any").lastElementChild.textContent = state.any ? "Pieces you have in another colour are counted too" : `Also count the ${pieces(c.other)} you have in another colour`;
+  $("cmp-plates").replaceChildren();
+  $("cmp-shapes").replaceChildren();
+  c.plates.forEach((p, i) => {
+    if (!p.pieces) return;
+    const li = row(String(p.print), `Plate ${i + 1}: ${g.plates[i].name}`, plateWord(p), { plate: i + 1 });
+    li.classList.toggle("done", !p.print);
+    $("cmp-plates").append(li);
+  });
+  g.shapes.forEach((s, i) => {
+    if (!s.count) return;
+    const li = row(String(c.shapes[i].print), cap(s.name), shapeWord(c.shapes[i]), { shape: i });
+    li.classList.toggle("done", !c.shapes[i].print);
+    $("cmp-shapes").append(li);
+  });
+  const spare = c.spare.reduce((t, s) => t + s[1], 0);
+  $("cmp-spare").textContent = spare ? `Printed, but with no place in this tree: ${c.spare.map(([name, n]) => `${n} × ${name}`).join(", ")}.` : "";
+}
+
+function plateWord(p) {
+  const g = state.guide;
+  if (!p.print) return `Skip it: you have ${p.pieces === 1 ? "its piece" : `all ${p.pieces} pieces`}`;
+  if (p.print === p.pieces) return `Print the whole plate: ${pieces(p.pieces)}`;
+  return `Print ${p.print} of its ${p.pieces}. Leave out ${p.leave.map(([s, n]) => `${n} × ${g.shapes[s].name}`).join(", ")}`;
+}
+
+function shapeWord(s) {
+  if (!s.have) return `The tree takes ${s.need}, none printed yet`;
+  if (!s.print) return s.need === 1 ? "The tree takes 1, and you have it" : `The tree takes ${s.need}, and you have them all`;
+  return `The tree takes ${s.need}, you have ${s.have}`;
+}
+
+function view(name) {
+  state.view = name;
+  for (const b of $("cmp-view").children) b.setAttribute("aria-pressed", String(b.dataset.view === name));
+  $("cmp-key").textContent = KEY[name];
+}
+
 // ---- what is lit ----------------------------------------------------------------------------------------------
-function shown(k) { return state.tab !== "build" || k < state.step || state.faint; }
+function shown(k) {
+  if (state.tab === "compare") return !state.cmp || state.view === "all" || (state.view === "have") === !!state.cmp.owned[k];
+  return state.tab !== "build" || k < state.step || state.faint;
+}
 
 function paint() {
   const g = state.guide, c = new THREE.Color();
   if (!g) return;
   const now = state.tab === "build" ? state.step - 1 : (state.hover >= 0 ? state.hover : state.picked);
-  const like = now >= 0 ? g.pieces[now][0] : -1;
+  const like = now >= 0 ? g.pieces[now][0] : -1, cmp = state.tab === "compare" ? state.cmp : null;
   for (const mesh of state.meshes) {
     const { pieces: ks, base } = mesh.userData;
     ks.forEach((k, j) => {
       const row = g.pieces[k];
       mesh.setMatrixAt(j, shown(k) ? state.frames[k] : HIDDEN);
-      if (k === now) c.copy(LIT);
+      if (cmp) {       // orange: still to print; a row picked keeps its pieces and fades the others; darker: the one pointed at
+        c.copy(state.view === "all" && !cmp.owned[k] ? LIT : base);
+        if (state.focus && state.focus.plate !== row[1] && state.focus.shape !== row[0]) c.lerp(PAPER, 0.82);
+        if (k === now) c.multiplyScalar(0.62);
+      } else if (k === now) c.copy(LIT);
       else if (state.tab === "build") k < state.step ? c.copy(base) : c.copy(base).lerp(PAPER, 0.86);
       else if (state.focus) (state.focus.plate === row[1] || state.focus.shape === row[0]) ? c.copy(PALE) : c.copy(base).lerp(PAPER, 0.82);
       else if (row[0] === like) c.copy(PALE);
@@ -244,24 +340,38 @@ function paint() {
 function card(k) { fill($("card"), k, state.focus); }
 
 function fill(box, k, focus) {
-  const g = state.guide;
+  const g = state.guide, cmp = state.tab === "compare" ? state.cmp : null;
   box.replaceChildren();
   box.classList.toggle("on", k >= 0);
   if (k < 0) {
     if (focus && focus.plate) {
       const p = g.plates[focus.plate - 1];
       box.append(el("h2", null, `Plate ${focus.plate} of ${g.plates.length}`), el("p", "where", p.name),
-        el("p", null, `${pieces(p.pieces)}, printed in ${p.colours.join(" and ")}. They are the lit ones.`));
+        el("p", null, cmp ? `${plateWord(cmp.plates[focus.plate - 1])}.` : `${pieces(p.pieces)}, printed in ${p.colours.join(" and ")}. They are the lit ones.`));
     } else if (focus) {
       const s = g.shapes[focus.shape];
-      box.append(el("h2", null, cap(s.name)), el("p", "where", where(s)), el("p", null, `The model takes ${s.count}. They are the lit ones.`));
-    } else box.append(el("h2", null, "Point at a piece"), el("p", null, "Its name and the plate it prints on show here. Or pick a plate below to see where its pieces go."));
+      box.append(el("h2", null, cap(s.name)), el("p", "where", where(s)),
+        el("p", null, cmp ? `${shapeWord(cmp.shapes[focus.shape])}.` : `The model takes ${s.count}. They are the lit ones.`));
+    } else if (cmp) {
+      const n = (test) => cmp.plates.filter((p) => p.pieces && test(p)).length;
+      const whole = n((p) => p.print === p.pieces), part = n((p) => p.print && p.print < p.pieces), skip = n((p) => !p.print);
+      const said = [whole && `${whole} to print whole`, part && `${part} to print in part`, skip && `${skip} to skip`].filter(Boolean).join(", ");
+      box.append(el("h2", null, cmp.print ? `${pieces(cmp.print)} still to print` : "Nothing left to print"),
+        el("p", "where", cmp.have ? `You already have ${cmp.have} of the ${cmp.need}.` : `None of the ${cmp.need} is in the tree you printed.`),
+        el("p", null, `Plates: ${said}. The lists below say which.`));
+    } else if (state.tab === "compare") box.append(el("h2", null, "Compare two trees"), el("p", null, "See which pieces of this tree you already printed for another one, and print only the rest."));
+    else box.append(el("h2", null, "Point at a piece"), el("p", null, "Its name and the plate it prints on show here. Or pick a plate below to see where its pieces go."));
     return;
   }
   const row = g.pieces[k], s = g.shapes[row[0]];
   if (state.tab === "build") box.append(el("p", null, `Step ${k + 1} of ${g.pieces.length}`));
   box.append(el("h2", null, cap(s.name)), el("p", "where", `Plate ${row[1]} of ${g.plates.length}: ${g.plates[row[1] - 1].name}`),
     el("p", null, `Prints ${s.tall} mm tall, ${s.across} mm across. ` + (s.count > 1 ? `The model takes ${s.count} of these${s.plates.length > 1 ? ` (${where(s).toLowerCase()})` : ""}; they are alike, any one fits here.` : "The only one.")));
+  if (cmp) {
+    const c = cmp.shapes[row[0]];
+    const count = c.need === 1 ? "." : c.have ? `: ${c.have} of the ${c.need} are printed.` : `: none of the ${c.need} is printed.`;
+    box.append(el("p", "where", (cmp.owned[k] ? "You already have this one" : "Still to print") + count));
+  }
 }
 
 // The card and the step's words change length from piece to piece. Each keeps the height of its longest text in
@@ -315,6 +425,8 @@ function wire() {
   $("back").addEventListener("click", () => step(-1));
   $("next").addEventListener("click", () => step(1));
   $("faint").addEventListener("change", () => { state.faint = $("faint").checked; paint(); });
+  for (const b of $("cmp-view").children) b.addEventListener("click", () => { view(b.dataset.view); state.hover = state.picked = -1; paint(); track("select_content", { content_type: "compare_view", content_id: b.dataset.view }); });
+  $("any").addEventListener("change", () => { state.any = $("any").checked; weigh(); focus(null); steady(); paint(); });
   let again = 0;                        // a new width wraps the texts anew
   addEventListener("resize", () => { cancelAnimationFrame(again); again = requestAnimationFrame(steady); });
   addEventListener("keydown", (e) => {
@@ -350,6 +462,7 @@ function tab(name) {
   if (name === "build") { state.focus = null; state.picked = -1; state.hover = -1; }
   for (const b of $("tabs").children) b.setAttribute("aria-selected", String(b.dataset.tab === name));
   for (const t of document.querySelectorAll(".tab")) t.hidden = t.id !== name;
+  $("panel").classList.toggle("long", name === "compare");     // a small screen: the whole panel scrolls, its lists are long
   for (const b of document.querySelectorAll(".rows button")) b.setAttribute("aria-pressed", String(same(state.focus, b.what)));
   $("step").value = state.step;
   steady();
@@ -388,7 +501,7 @@ function pointer() {
     ray.setFromCamera(at, camera);
     for (const hit of ray.intersectObjects(state.meshes, false)) {
       const k = hit.object.userData.pieces[hit.instanceId];
-      if (state.tab !== "build" || k < state.step) return k;
+      if (state.tab === "build" ? k < state.step : shown(k)) return k;
     }
     return -1;
   }

@@ -37,6 +37,7 @@
         <button role="tab" data-tab="plates" aria-selected="true">Plates</button>
         <button role="tab" data-tab="shapes" aria-selected="false">Pieces</button>
         <button role="tab" data-tab="build" aria-selected="false">Build it</button>
+        <button role="tab" data-tab="compare" aria-selected="false">Compare</button>
       </nav>
       <section id="plates" class="tab"><ol class="rows" id="plate-rows"></ol></section>
       <section id="shapes" class="tab" hidden><ul class="rows" id="shape-rows"></ul></section>
@@ -48,6 +49,25 @@
           <button id="next" type="button" class="main">Next piece</button>
         </div>
         <label class="check"><input id="faint" type="checkbox"> Show the pieces still to come, faintly</label>
+      </section>
+      <section id="compare" class="tab" hidden>
+        <p id="cmp-word" class="step"></p>
+        <label id="cmp-open" class="file"><input id="file2" type="file" accept=".3mf"><span>Open the tree you already printed</span></label>
+        <p id="cmp-note" class="quiet" aria-live="polite"></p>
+        <div id="cmp-out" hidden>
+          <div id="cmp-view" class="seg" role="group" aria-label="Which pieces to show">
+            <button type="button" data-view="all" aria-pressed="true">Whole tree</button>
+            <button type="button" data-view="have" aria-pressed="false">Already printed</button>
+            <button type="button" data-view="print" aria-pressed="false">Still to print</button>
+          </div>
+          <p id="cmp-key" class="quiet"></p>
+          <label id="cmp-any" class="check" hidden><input id="any" type="checkbox"> <span></span></label>
+          <h3>Plate by plate <small>the number is how many pieces to print</small></h3>
+          <ol class="rows" id="cmp-plates"></ol>
+          <h3>Piece by piece</h3>
+          <ul class="rows" id="cmp-shapes"></ul>
+          <p id="cmp-spare" class="quiet"></p>
+        </div>
       </section>
     </aside>
   </main>

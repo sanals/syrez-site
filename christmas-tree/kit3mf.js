@@ -94,7 +94,7 @@ const NAMED = [["white", "#f4f4f2"], ["green", "#2e7d4f"], ["dark green", "#1f4d
   ["red", "#c62828"], ["gold", "#c9a227"], ["yellow", "#f2d21b"], ["orange", "#ef7d1a"], ["black", "#222222"], ["grey", "#8a8a8a"],
   ["silver", "#c4c7cc"], ["blue", "#1e5aa8"], ["light blue", "#7ec8e3"], ["pink", "#f4a6c1"], ["purple", "#7b3fa0"], ["beige", "#e3cfa6"]];
 function rgb(h) { const n = parseInt(h.replace("#", "").slice(0, 6), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-function colourName(hex) {
+export function colourName(hex) {
   const [r, g, b] = rgb(hex);
   let best = "", d = Infinity;
   for (const [name, h] of NAMED) { const [x, y, z] = rgb(h); const e = 2 * (r - x) ** 2 + 4 * (g - y) ** 2 + 3 * (b - z) ** 2; if (e < d) { d = e; best = name; } }
@@ -102,7 +102,9 @@ function colourName(hex) {
 }
 
 // ---- the project ------------------------------------------------------------------------------------------------
-export async function readKit(buf, fileName) {
+// loose: a file that does not say where its pieces go is read all the same, for its pieces alone (the kit a visitor
+// already printed, compared with the one shown: compare.js).
+export async function readKit(buf, fileName, loose = false) {
   let zip;
   try { zip = unzip(buf); } catch (e) { throw e instanceof KitError ? e : new KitError("notzip"); }
   const mainPath = "3D/3dmodel.model";
@@ -116,9 +118,9 @@ export async function readKit(buf, fileName) {
   // what Bambu Studio says of each object: its name, its filament and its parts' filaments
   const said = new Map();
   for (const m of settings.matchAll(/<object id="(\d+)">([\s\S]*?)<\/object>/g)) {
-    const own = m[2].split("<part")[0], parts = new Map();
-    for (const p of m[2].matchAll(/<part id="(\d+)"[^>]*>([\s\S]*?)<\/part>/g)) parts.set(p[1], +(meta(p[2], "extruder") || 0));
-    said.set(m[1], { name: meta(own, "name"), filament: +(meta(own, "extruder") || 1), parts });
+    const own = m[2].split("<part")[0], parts = new Map(), partNames = [];
+    for (const p of m[2].matchAll(/<part id="(\d+)"[^>]*>([\s\S]*?)<\/part>/g)) { parts.set(p[1], +(meta(p[2], "extruder") || 0)); partNames.push(meta(p[2], "name")); }
+    said.set(m[1], { name: meta(own, "name"), filament: +(meta(own, "extruder") || 1), parts, partNames });
   }
   const plateOf = new Map(), plates = [];
   for (const m of settings.matchAll(/<plate>([\s\S]*?)<\/plate>/g)) {
@@ -126,10 +128,18 @@ export async function readKit(buf, fileName) {
     plates[n - 1] = { name: meta(m[1], "plater_name") || "", ids: [] };
     for (const o of m[1].matchAll(/<metadata key="object_id" value="(\d+)"/g)) { plateOf.set(o[1], n); plates[n - 1].ids.push(o[1]); }
   }
-  const items = [...settings.matchAll(/<assemble_item\b([^>]*)\/>/g)].map((m) => ({ id: attr(m[1], "object_id"), frame: frame12(attr(m[1], "transform")) }));
-  if (!items.length) throw new KitError("noassemble");
-
+  let items = [...settings.matchAll(/<assemble_item\b([^>]*)\/>/g)].map((m) => ({ id: attr(m[1], "object_id"), frame: frame12(attr(m[1], "transform")) }));
   const files = new Map([[mainPath, objects(main, "/" + mainPath)]]);
+  if (!items.length && loose) {
+    // A print file lays pieces in a row as one object, to print them a row at a time ("7 small tips", "Trunk
+    // pieces 3 to 4"): several meshes set down side by side. Each is a piece here (`only`: which of the row).
+    for (const id of plates.flatMap((p) => (p ? p.ids : []))) {
+      const row = files.get(mainPath).get(id)?.parts || [];
+      if (row.length > 1) row.forEach((_, only) => items.push({ id, frame: frame12(""), only }));
+      else items.push({ id, frame: frame12("") });
+    }
+  }
+  if (!items.length) throw new KitError("noassemble");
   async function file(path) {
     const key = path.replace(/^\//, "");
     if (!files.has(key)) { const xml = await zip.read(key); files.set(key, xml ? objects(xml, "/" + key) : new Map()); }
@@ -141,8 +151,10 @@ export async function readKit(buf, fileName) {
   for (const it of items) {
     const top = files.get(mainPath).get(it.id);
     if (!top) continue;
-    const info = said.get(it.id) || { name: `piece ${it.id}`, filament: 1, parts: new Map() };
-    const parts = top.mesh ? [{ path: "/" + mainPath, id: it.id, frame: null, mesh: top.mesh }] : top.parts;
+    const told = said.get(it.id) || { name: `piece ${it.id}`, filament: 1, parts: new Map(), partNames: [] };
+    const whole = top.mesh ? [{ path: "/" + mainPath, id: it.id, frame: null, mesh: top.mesh }] : top.parts;
+    const parts = it.only == null ? whole : [{ ...whole[it.only], frame: null }];
+    const info = it.only == null ? told : { ...told, name: told.partNames[it.only] || told.name };
     const key = [info.name, info.filament, ...parts.map((p) => `${p.path}#${p.id}:${p.frame}:${info.parts.get(p.id) || ""}`)].join("|");
     if (!shapeAt.has(key)) {
       const meshes = [];

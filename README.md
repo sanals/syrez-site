@@ -15,7 +15,10 @@ nothing there). Page views, scrolls and outbound clicks come from GA's enhanced 
 
 - `kit_file_open`: `result` ok or the reader's error code (notzip, not3mf, big, browser, noassemble, unreadable),
   `pieces`, `plates`. No file name is sent.
-- `select_content`: `content_type` tab, `content_id` plates / pieces / build, on a tab click.
+- `select_content`: `content_type` tab, `content_id` plates / pieces / build / compare, on a tab click; `content_type`
+  compare_view, `content_id` all / have / print, on the Compare tab's switch.
 - `build_complete`: the last build step reached, once per model shown; `pieces`.
+- `kit_compare`: a second file (a tree printed before) compared with the one shown; `result` as `kit_file_open`,
+  `pieces` the tree takes, `printed` of them already in the other file. No file name is sent.
 
 Check: GA, Reports, Realtime (within a minute); standard reports take about a day.

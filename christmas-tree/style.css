@@ -48,6 +48,16 @@ h1 { margin: 0; font-size: 20px; line-height: 1.2; text-wrap: balance; }
 .pair button.main { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
 .pair button:disabled { opacity: .45; cursor: default; }
 .check { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: 13.5px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); margin: 12px 0 6px; border: 1px solid var(--line-2); border-radius: 9px; overflow: hidden; }
+.seg button { padding: 8px 4px; border: 0; background: var(--card); color: var(--ink-2); font: inherit; font-size: 13.5px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line-2); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+#compare h3 { margin: 16px 0 4px; font-size: 14px; }
+#compare h3 small { margin-left: 4px; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+#cmp-any { margin-top: 8px; }
+#cmp-spare { margin-top: 12px; }
+.rows li.done .n { background: none; color: var(--ink-3); }
+.rows li.done .name { color: var(--ink-2); }
 .listing { position: absolute; inset: 0; overflow: auto; background: inherit; padding: 24px 16px; }   /* over the empty canvas, not under it */
 .listing a, .others a { color: var(--accent); }
 .others { margin: 6px 0 0; font-size: 13px; }
@@ -75,4 +85,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   #load-note { margin: 0; font-size: 12px; }
   #card { min-height: 0; margin-bottom: 6px; padding: 8px 10px; }
   #hint { bottom: 8px; }
+  #panel.long { overflow-y: auto; }      /* the Compare tab: two lists under a button and a switch; the header scrolls away */
+  #panel.long > * { flex: none; }
+  #panel.long .tab { overflow: visible; }
+  #panel.long #tabs { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 }
