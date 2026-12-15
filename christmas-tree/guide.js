@@ -13,7 +13,7 @@ function track(name, params) { try { if (typeof window.gtag === "function") wind
 let finished = null;  // the guide whose last build step was already counted
 
 const $ = (id) => document.getElementById(id);
-const LIT = new THREE.Color("#f08a24"), PALE = new THREE.Color("#f3bd84"), PAPER = new THREE.Color("#ebe7df");
+const LIT = new THREE.Color("#f08a24"), PICK = new THREE.Color("#2f6fd6"), PALE = new THREE.Color("#f3bd84"), PAPER = new THREE.Color("#ebe7df");
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 const query = new URLSearchParams(location.search);
 
@@ -379,12 +379,15 @@ function paint() {
   if (!g) return;
   const now = state.tab === "build" ? state.step - 1 : (state.hover >= 0 ? state.hover : state.picked);
   const like = now >= 0 ? g.pieces[now][0] : -1, cmp = state.tab === "compare" ? state.cmp : null;
+  if (state.tab === "build" && state.picked >= state.step) state.picked = -1;       // the build went back past it
+  const mine = state.tab === "build" ? state.picked : -1;       // blue: a piece clicked in the build; the step stays
   for (const mesh of state.meshes) {
     const { pieces: ks, base } = mesh.userData;
     ks.forEach((k, j) => {
       const row = g.pieces[k];
       mesh.setMatrixAt(j, shown(k) ? state.frames[k] : HIDDEN);
-      if (cmp) {       // orange: still to print; a row picked keeps its pieces and fades the others; darker: the one pointed at
+      if (k === mine) c.copy(PICK);
+      else if (cmp) {       // orange: still to print; a row picked keeps its pieces and fades the others; darker: the one pointed at
         c.copy(state.view === "all" && !cmp.owned[k] ? LIT : base);
         if (state.focus && state.focus.plate !== row[1] && state.focus.shape !== row[0]) c.lerp(PAPER, 0.82);
         if (k === now) c.multiplyScalar(0.62);
@@ -398,7 +401,7 @@ function paint() {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor.needsUpdate = true;
   }
-  card(now);
+  card(mine >= 0 ? mine : now);
   draw();
 }
 
@@ -429,7 +432,7 @@ function fill(box, k, focus) {
     return;
   }
   const row = g.pieces[k], s = g.shapes[row[0]];
-  if (state.tab === "build") box.append(el("p", null, `Step ${k + 1} of ${g.pieces.length}`));
+  if (state.tab === "build") box.append(el("p", null, k === state.picked ? `Picked: it goes on at step ${k + 1}. Click it again to let it go.` : `Step ${k + 1} of ${g.pieces.length}`));
   box.append(el("h2", null, cap(s.name)), el("p", "where", `Plate ${row[1]} of ${g.plates.length}: ${g.plates[row[1] - 1].name}`),
     el("p", null, `Prints ${s.tall} mm tall, ${s.across} mm across. ` + (s.count > 1 ? `The model takes ${s.count} of these${s.plates.length > 1 ? ` (${where(s).toLowerCase()})` : ""}; they are alike, any one fits here.` : "The only one.")));
   if (cmp) {
@@ -596,8 +599,7 @@ function pointer() {
   view.addEventListener("pointerleave", () => { tip.hidden = true; if (state.hover >= 0) { state.hover = -1; paint(); } });
   view.addEventListener("pointerup", (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;       // a drag turned the model
-    if (state.tab === "build") return;       // a click leaves the build where it is (owner 2026-12-15: it jumped back)
-    const k = pick(e);
+    const k = pick(e);       // in the build a click picks a piece and the step stays (owner 2026-12-15: it jumped back)
     state.picked = k === state.picked ? -1 : k;
     if (e.pointerType !== "mouse") state.hover = -1;
     paint();
