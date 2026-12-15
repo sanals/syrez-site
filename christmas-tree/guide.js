@@ -596,8 +596,8 @@ function pointer() {
   view.addEventListener("pointerleave", () => { tip.hidden = true; if (state.hover >= 0) { state.hover = -1; paint(); } });
   view.addEventListener("pointerup", (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;       // a drag turned the model
+    if (state.tab === "build") return;       // a click leaves the build where it is (owner 2026-12-15: it jumped back)
     const k = pick(e);
-    if (state.tab === "build") { if (k >= 0) { state.step = k + 1; $("step").value = state.step; stepWord(); paint(); } return; }
     state.picked = k === state.picked ? -1 : k;
     if (e.pointerType !== "mouse") state.hover = -1;
     paint();
